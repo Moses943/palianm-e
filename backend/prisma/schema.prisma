@@ -1,0 +1,175 @@
+// ============================================================
+// FMEAS - Phase 1 Database Schema
+// Covers: Auth, Users, Roles, Permissions, Provinces, Branches,
+// Branch Codes, Login/Audit logging, System Settings.
+// Later phases (M&E records, validation, audits, Finacle
+// monitoring, accounts/approvals) extend this file.
+// ============================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------
+// AUTH / RBAC
+// ---------------------------
+
+model User {
+  id                  Int        @id @default(autoincrement())
+  employeeNumber      String?    @unique
+  fullName            String
+  email               String     @unique
+  passwordHash        String
+  isActive            Boolean    @default(true)
+  mustChangePassword  Boolean    @default(true)
+  failedLoginAttempts Int        @default(0)
+  lockedUntil         DateTime?
+  lastLoginAt         DateTime?
+  branchId            Int?
+  branch              Branch?    @relation(fields: [branchId], references: [id])
+  createdAt           DateTime   @default(now())
+  updatedAt           DateTime   @updatedAt
+
+  userRoles           UserRole[]
+  loginLogs           LoginLog[]
+  auditLogs           AuditLog[] @relation("AuditActor")
+
+  @@map("users")
+}
+
+model Role {
+  id              Int              @id @default(autoincrement())
+  name            String           @unique
+  description     String?
+  isSystemRole    Boolean          @default(true)
+  createdAt       DateTime         @default(now())
+
+  userRoles       UserRole[]
+  rolePermissions RolePermission[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id              Int              @id @default(autoincrement())
+  code            String           @unique // e.g. "users.create", "provinces.manage"
+  module          String           // e.g. "Users", "Provinces", "M&E"
+  description     String?
+
+  rolePermissions RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  id           Int        @id @default(autoincrement())
+  roleId       Int
+  permissionId Int
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model UserRole {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  roleId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      Role     @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([userId, roleId])
+  @@map("user_roles")
+}
+
+// ---------------------------
+// GEOGRAPHY / ORG STRUCTURE
+// ---------------------------
+
+model Province {
+  id        Int      @id @default(autoincrement())
+  name      String   @unique
+  region    String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  branches  Branch[]
+
+  @@map("provinces")
+}
+
+model Branch {
+  id         Int         @id @default(autoincrement())
+  name       String
+  provinceId Int
+  province   Province    @relation(fields: [provinceId], references: [id])
+  isActive   Boolean     @default(true)
+  createdAt  DateTime    @default(now())
+
+  branchCode BranchCode?
+  users      User[]
+
+  @@unique([name, provinceId])
+  @@map("branches")
+}
+
+model BranchCode {
+  id        Int      @id @default(autoincrement())
+  code      String   @unique
+  branchId  Int      @unique
+  branch    Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  status    String   @default("ACTIVE") // ACTIVE | INACTIVE
+  createdAt DateTime @default(now())
+
+  @@map("branch_codes")
+}
+
+// ---------------------------
+// LOGGING / SECURITY
+// ---------------------------
+
+model LoginLog {
+  id             Int      @id @default(autoincrement())
+  userId         Int?
+  user           User?    @relation(fields: [userId], references: [id])
+  emailAttempted String
+  success        Boolean
+  reason         String?  // e.g. "INVALID_PASSWORD", "ACCOUNT_LOCKED"
+  ipAddress      String?
+  userAgent      String?
+  createdAt      DateTime @default(now())
+
+  @@map("login_logs")
+}
+
+model AuditLog {
+  id         Int      @id @default(autoincrement())
+  userId     Int?
+  user       User?    @relation("AuditActor", fields: [userId], references: [id])
+  action     String   // e.g. "CREATE_USER", "UPDATE_BRANCH", "LOGIN"
+  entityType String?  // e.g. "User", "Branch"
+  entityId   Int?
+  oldValue   Json?
+  newValue   Json?
+  reason     String?
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+
+  @@map("audit_logs")
+}
+
+model SystemSetting {
+  id        Int      @id @default(autoincrement())
+  key       String   @unique
+  value     String
+  updatedAt DateTime @updatedAt
+
+  @@map("system_settings")
+}
